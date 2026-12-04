@@ -8,11 +8,14 @@ from patchradar.analyzer import analyze_binary
 from patchradar.binary_loader import LoadedBinary
 from patchradar.models import (
     FINDING_SEVERITY,
+    MAX_RENDER_DIFF_LINES,
     FindingKind,
     FunctionIR,
     PatchDiffReport,
     Severity,
 )
+from patchradar.text_safety import sanitize_display_text
+
 
 _SARIF_RULES_META: dict[FindingKind, tuple[str, str]] = {
     FindingKind.UNSAFE_SINK_REPLACED: (
@@ -79,9 +82,11 @@ def render_textconv(binary: LoadedBinary) -> str:
     for fn in sorted(funcs, key=_sort_key):
         label = _canonical_func_label(fn)
         exp_tag = " [export]" if fn.is_exported else ""
-        lines.append(f"func {label}{exp_tag} (hash:{fn.norm_hash[:12]}):")
+        lines.append(
+            f"func {sanitize_display_text(label)}{exp_tag} (hash:{fn.norm_hash[:12]}):"
+        )
         for insn in fn.insns:
-            lines.append(f"  {insn.norm_sig}")
+            lines.append(f"  {sanitize_display_text(insn.norm_sig)}")
         lines.append("")
 
     return "\n".join(lines)
@@ -96,7 +101,8 @@ def render_text_diff(report: PatchDiffReport, color: bool = False) -> str:
     reset = "\033[0m" if color else ""
 
     lines: list[str] = [
-        f"{bold}patchradar diff: {report.v1_name} -> {report.v2_name} ({report.format}){reset}",
+        f"{bold}patchradar diff: {sanitize_display_text(report.v1_name)} -> "
+        f"{sanitize_display_text(report.v2_name)} ({report.format}){reset}",
         (
             f"Summary: {report.unchanged_count} unchanged, {len(report.modified)} modified, "
             f"{len(report.added)} added, {len(report.removed)} removed | "
@@ -123,7 +129,7 @@ def render_text_diff(report: PatchDiffReport, color: bool = False) -> str:
             sev_color = red if f.severity in (Severity.CRITICAL, Severity.HIGH) else yellow
             lines.append(
                 f"  {sev_color}[{f.severity.value.upper()}]{reset} {f.kind.value} "
-                f"({f.func_name}): {f.summary}"
+                f"({sanitize_display_text(f.func_name)}): {sanitize_display_text(f.summary)}"
             )
         lines.append("")
 
@@ -131,14 +137,28 @@ def render_text_diff(report: PatchDiffReport, color: bool = False) -> str:
         lines.append(f"{bold}Modified Functions ({len(report.modified)}):{reset}")
         for m in report.modified:
             nm = m.fn_v2.name if m.fn_v2 else (m.fn_v1.name if m.fn_v1 else "<unknown>")
-            lines.append(f"  {cyan}@@ {nm} (tier={m.match_tier}, sim={m.similarity:.2%}) @@{reset}")
-            for dl in m.diff_lines:
+            lines.append(
+                f"  {cyan}@@ {sanitize_display_text(nm)} "
+                f"(tier={sanitize_display_text(m.match_tier)}, sim={m.similarity:.2%}) @@{reset}"
+            )
+            for dl in m.diff_lines[:MAX_RENDER_DIFF_LINES]:
                 if dl.tag == "equal":
-                    lines.append(f"    {dl.v2_text}")
+                    lines.append(f"    {sanitize_display_text(dl.v2_text)}")
                 elif dl.tag == "delete":
-                    lines.append(f"  {red}- [0x{dl.v1_rva or 0:x}] {dl.v1_text}{reset}")
+                    lines.append(
+                        f"  {red}- [0x{dl.v1_rva or 0:x}] "
+                        f"{sanitize_display_text(dl.v1_text)}{reset}"
+                    )
                 elif dl.tag == "insert":
-                    lines.append(f"  {green}+ [0x{dl.v2_rva or 0:x}] {dl.v2_text}{reset}")
+                    lines.append(
+                        f"  {green}+ [0x{dl.v2_rva or 0:x}] "
+                        f"{sanitize_display_text(dl.v2_text)}{reset}"
+                    )
+            if len(m.diff_lines) > MAX_RENDER_DIFF_LINES:
+                lines.append(
+                    f"    ... ({len(m.diff_lines) - MAX_RENDER_DIFF_LINES} more diff lines "
+                    "truncated; use --format json for the full diff)"
+                )
             lines.append("")
 
     if report.added:
@@ -146,7 +166,8 @@ def render_text_diff(report: PatchDiffReport, color: bool = False) -> str:
         for m in report.added:
             if m.fn_v2 is not None:
                 lines.append(
-                    f"  {green}+ {m.fn_v2.name} @ 0x{m.fn_v2.rva:x} ({m.fn_v2.size}B){reset}"
+                    f"  {green}+ {sanitize_display_text(m.fn_v2.name)} "
+                    f"@ 0x{m.fn_v2.rva:x} ({m.fn_v2.size}B){reset}"
                 )
         lines.append("")
 
@@ -155,7 +176,8 @@ def render_text_diff(report: PatchDiffReport, color: bool = False) -> str:
         for m in report.removed:
             if m.fn_v1 is not None:
                 lines.append(
-                    f"  {red}- {m.fn_v1.name} @ 0x{m.fn_v1.rva:x} ({m.fn_v1.size}B){reset}"
+                    f"  {red}- {sanitize_display_text(m.fn_v1.name)} "
+                    f"@ 0x{m.fn_v1.rva:x} ({m.fn_v1.size}B){reset}"
                 )
         lines.append("")
 
@@ -163,11 +185,19 @@ def render_text_diff(report: PatchDiffReport, color: bool = False) -> str:
 
 
 def _escape_md_cell(text: str) -> str:
-    return text.replace("\r\n", " ").replace("\r", " ").replace("\n", " ").replace("|", "\\|")
+    # Plain table cell: neutralize controls, raw HTML, links, code spans
+    # and table pipes so untrusted names/summaries cannot inject markup
+    # into a PR comment.
+    cleaned = sanitize_display_text(text)
+    cleaned = cleaned.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    cleaned = cleaned.replace("`", "\\`").replace("[", "\\[").replace("]", "\\]")
+    return cleaned.replace("|", "\\|")
 
 
 def _escape_md_code_cell(text: str) -> str:
-    return _escape_md_cell(text).replace("`", "'")
+    # Inside a `code span`: only pipes, backticks and controls matter.
+    cleaned = sanitize_display_text(text)
+    return cleaned.replace("|", "\\|").replace("`", "'")
 
 
 def render_markdown_summary(report: PatchDiffReport) -> str:
@@ -222,16 +252,34 @@ def render_markdown_summary(report: PatchDiffReport) -> str:
         lines.extend(["", "### Modified Functions", ""])
         for m in report.modified:
             nm = _escape_md_code_cell(m.fn_v2.name if m.fn_v2 else "<unknown>")
-            lines.append(f"#### `{nm}` (similarity: `{m.similarity:.2%}`, tier: `{m.match_tier}`)")
-            lines.append("```diff")
-            for dl in m.diff_lines:
+            tier = _escape_md_code_cell(m.match_tier)
+            lines.append(f"#### `{nm}` (similarity: `{m.similarity:.2%}`, tier: `{tier}`)")
+            rendered: list[str] = []
+            for dl in m.diff_lines[:MAX_RENDER_DIFF_LINES]:
                 if dl.tag == "equal":
-                    lines.append(f"  {dl.v2_text}")
+                    rendered.append(f"  {sanitize_display_text(dl.v2_text)}")
                 elif dl.tag == "delete":
-                    lines.append(f"- {dl.v1_text}")
+                    rendered.append(f"- {sanitize_display_text(dl.v1_text)}")
                 elif dl.tag == "insert":
-                    lines.append(f"+ {dl.v2_text}")
-            lines.append("```")
+                    rendered.append(f"+ {sanitize_display_text(dl.v2_text)}")
+            if len(m.diff_lines) > MAX_RENDER_DIFF_LINES:
+                rendered.append(
+                    f"  ... ({len(m.diff_lines) - MAX_RENDER_DIFF_LINES} more diff lines "
+                    "truncated; use --format json for the full diff)"
+                )
+            # Fence longer than any backtick run in the content, so a
+            # crafted string xref / import name cannot break out of the
+            # code block and inject Markdown.
+            longest_run = 0
+            for line in rendered:
+                run = 0
+                for ch in line:
+                    run = run + 1 if ch == "`" else 0
+                    longest_run = max(longest_run, run)
+            fence = "`" * max(3, longest_run + 1)
+            lines.append(f"{fence}diff")
+            lines.extend(rendered)
+            lines.append(fence)
             lines.append("")
 
     return "\n".join(lines).rstrip() + "\n"
@@ -251,7 +299,10 @@ def render_sarif(report: PatchDiffReport) -> str:
             }
         )
 
-    artifact_uri = quote(report.v2_name.replace("\\", "/"), safe="/")
+    # Basename only, fully quoted: a crafted name like "../../etc/passwd"
+    # must not become a traversing artifact URI in SARIF consumers.
+    base_name = sanitize_display_text(report.v2_name).replace("\\", "/").rsplit("/", 1)[-1]
+    artifact_uri = quote(base_name or "binary", safe="")
     results = []
     for finding in report.findings:
         rva = finding.rva_v2 if finding.rva_v2 is not None else (finding.rva_v1 or 0)
@@ -259,7 +310,7 @@ def render_sarif(report: PatchDiffReport) -> str:
             {
                 "ruleId": finding.kind.value,
                 "level": _sarif_level(finding.severity),
-                "message": {"text": finding.summary},
+                "message": {"text": sanitize_display_text(finding.summary)},
                 "locations": [
                     {
                         "physicalLocation": {
@@ -268,7 +319,7 @@ def render_sarif(report: PatchDiffReport) -> str:
                         },
                         "logicalLocations": [
                             {
-                                "name": finding.func_name,
+                                "name": sanitize_display_text(finding.func_name),
                                 "kind": "function",
                             }
                         ],
@@ -279,7 +330,7 @@ def render_sarif(report: PatchDiffReport) -> str:
                     "confidence": finding.confidence,
                     "rva_v1": finding.rva_v1,
                     "rva_v2": finding.rva_v2,
-                    "evidence": list(finding.evidence),
+                    "evidence": [sanitize_display_text(e) for e in finding.evidence],
                     "risk_score": report.risk_score,
                 },
             }

@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import html
 
-from patchradar.models import PatchDiffReport, Severity
+from patchradar.models import MAX_RENDER_DIFF_LINES, PatchDiffReport, Severity
+from patchradar.text_safety import sanitize_display_text
 
 _SEV_COLORS: dict[Severity, tuple[str, str]] = {
     Severity.CRITICAL: ("#7f1d1d", "#fecaca"),
@@ -14,7 +15,7 @@ _SEV_COLORS: dict[Severity, tuple[str, str]] = {
 
 
 def _esc(val: object) -> str:
-    return html.escape(str(val), quote=True)
+    return html.escape(sanitize_display_text(val), quote=True)
 
 
 def _mit_cell(v1: bool, v2: bool) -> str:
@@ -63,7 +64,7 @@ def generate_html_report(report: PatchDiffReport) -> str:
         sim_pct = f"{m.similarity * 100:.1f}%"
 
         rows_html: list[str] = []
-        for dl in m.diff_lines:
+        for dl in m.diff_lines[:MAX_RENDER_DIFF_LINES]:
             l_rva = f"0x{dl.v1_rva:x}" if dl.v1_rva is not None else ""
             r_rva = f"0x{dl.v2_rva:x}" if dl.v2_rva is not None else ""
             l_txt = _esc(dl.v1_text)
@@ -83,6 +84,12 @@ def generate_html_report(report: PatchDiffReport) -> str:
                 "</tr>"
             )
 
+        if len(m.diff_lines) > MAX_RENDER_DIFF_LINES:
+            rows_html.append(
+                '<tr><td colspan="4" class="muted">... '
+                f"({len(m.diff_lines) - MAX_RENDER_DIFF_LINES} more diff lines truncated; "
+                "use --format json for the full diff)</td></tr>"
+            )
         diff_blocks.append(
             '<section class="card diff-card">'
             '<div class="diff-hdr">'
@@ -122,6 +129,7 @@ def generate_html_report(report: PatchDiffReport) -> str:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
 <title>PatchRadar Diff: {v1_name} vs {v2_name}</title>
 <style>
   :root {{

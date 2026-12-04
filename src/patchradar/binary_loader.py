@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import stat
 import struct
 from dataclasses import dataclass
 from pathlib import Path
@@ -7,6 +9,21 @@ from typing import Literal
 
 from patchradar.errors import BinaryFormatError
 from patchradar.models import MitigationProfile
+from patchradar.text_safety import sanitize_display_text, sanitize_symbol_name
+
+# Resource caps: inputs are untrusted binaries, so every count read from a
+# header is bounded before it can drive allocation or looping.  The limits
+# are far above real-world PE32+/ELF64 files (the PE spec itself caps
+# sections at 96) while keeping a crafted header from exhausting memory.
+MAX_INPUT_BYTES = 512 * 1024 * 1024
+MAX_PE_SECTIONS = 96
+MAX_ELF_SECTIONS = 8192
+MAX_ELF_PROGRAM_HEADERS = 4096
+MAX_SYMBOLS = 1_000_000
+MAX_IMPORTS = 1_000_000
+MAX_IMPORT_DESCRIPTORS = 8192
+MAX_FUNC_BOUNDS = 1_000_000
+MAX_NAME_CHARS = 4096
 
 
 @dataclass(frozen=True)
@@ -106,9 +123,13 @@ class LoadedBinary:
         if not buf:
             return None
         try:
-            return buf.decode("ascii")
+            decoded = buf.decode("ascii")
         except UnicodeDecodeError:
             return None
+        # Names come from the untrusted binary: strip ESC/control bytes so
+        # they cannot inject terminal escapes or newlines into reports.
+        cleaned = sanitize_symbol_name(decoded)
+        return cleaned or None
 
     def read_cstring_at_rva(self, rva: int, max_len: int = 256) -> str | None:
         sec = self.find_section_by_rva(rva)
@@ -139,11 +160,40 @@ class LoadedBinary:
 
 def load_binary(path: str | Path) -> LoadedBinary:
     p = Path(path)
-    data = p.read_bytes()
-    return load_binary_bytes(data, name=p.name)
+    # Bounded read: never slurp an unbounded stream (e.g. /dev/zero or a
+    # FIFO) into memory, and reject non-PE/ELF magic after the first chunk.
+    st = os.stat(p)
+    if stat.S_ISREG(st.st_mode) and st.st_size > MAX_INPUT_BYTES:
+        raise BinaryFormatError(
+            f"{sanitize_display_text(p.name)}: file too large "
+            f"({st.st_size} bytes, limit {MAX_INPUT_BYTES})"
+        )
+    chunks: list[bytes] = []
+    total = 0
+    with open(p, "rb") as fh:
+        while True:
+            chunk = fh.read(1024 * 1024)
+            if not chunk:
+                break
+            if not chunks and len(chunk) >= 4 and chunk[:2] != b"MZ" and chunk[:4] != b"\x7fELF":
+                raise BinaryFormatError(
+                    f"{sanitize_display_text(p.name)}: unrecognized magic bytes {chunk[:4]!r}"
+                )
+            total += len(chunk)
+            if total > MAX_INPUT_BYTES:
+                raise BinaryFormatError(
+                    f"{sanitize_display_text(p.name)}: file too large (limit {MAX_INPUT_BYTES} bytes)"
+                )
+            chunks.append(chunk)
+    return load_binary_bytes(b"".join(chunks), name=p.name)
 
 
 def load_binary_bytes(data: bytes, name: str = "<memory>") -> LoadedBinary:
+    name = sanitize_display_text(name).strip() or "<memory>"
+    if len(data) > MAX_INPUT_BYTES:
+        raise BinaryFormatError(
+            f"{name}: file too large ({len(data)} bytes, limit {MAX_INPUT_BYTES})"
+        )
     if len(data) < 16:
         raise BinaryFormatError(f"{name}: file too small ({len(data)} bytes)")
     if data[:2] == b"MZ":
@@ -195,6 +245,10 @@ def _parse_pe64(data: bytes, name: str) -> LoadedBinary:
         rva, sz = struct.unpack_from("<II", data, dd_off + i * 8)
         data_dirs.append((rva, sz))
 
+    if num_sections > MAX_PE_SECTIONS:
+        raise BinaryFormatError(
+            f"{name}: too many PE sections ({num_sections}, limit {MAX_PE_SECTIONS})"
+        )
     sec_off = opt_off + opt_size
     if sec_off + num_sections * 40 > len(data):
         raise BinaryFormatError(f"{name}: truncated section headers")
@@ -202,7 +256,9 @@ def _parse_pe64(data: bytes, name: str) -> LoadedBinary:
     sections: list[SectionInfo] = []
     for i in range(num_sections):
         off = sec_off + i * 40
-        sec_name = data[off : off + 8].split(b"\x00", 1)[0].decode("ascii", errors="replace")
+        sec_name = sanitize_symbol_name(
+            data[off : off + 8].split(b"\x00", 1)[0].decode("ascii", errors="replace")
+        )
         vsize, vaddr, raw_size, raw_ptr = struct.unpack_from("<IIII", data, off + 8)
         characteristics = struct.unpack_from("<I", data, off + 36)[0]
         is_exec = bool(characteristics & 0x20000000)
@@ -251,6 +307,11 @@ def _parse_pe64(data: bytes, name: str) -> LoadedBinary:
                 num_funcs, num_names, addr_funcs, addr_names, addr_ords = struct.unpack_from(
                     "<IIIII", exp_hdr, 20
                 )
+                if num_names > MAX_SYMBOLS or num_funcs > MAX_SYMBOLS:
+                    raise BinaryFormatError(
+                        f"{name}: export count too large "
+                        f"(names={num_names}, funcs={num_funcs}, limit {MAX_SYMBOLS})"
+                    )
                 max_names = min(num_names, len(data) // 4)
                 for idx in range(max_names):
                     name_rva = binary.read_u32_rva(addr_names + idx * 4)
@@ -272,7 +333,12 @@ def _parse_pe64(data: bytes, name: str) -> LoadedBinary:
         imp_rva, imp_size = data_dirs[1]
         if imp_rva != 0 and imp_size >= 20:
             desc_idx = 0
+            total_thunks = 0
             while True:
+                if desc_idx > MAX_IMPORT_DESCRIPTORS:
+                    raise BinaryFormatError(
+                        f"{name}: too many import descriptors (limit {MAX_IMPORT_DESCRIPTORS})"
+                    )
                 desc_bytes = binary.read_rva(imp_rva + desc_idx * 20, 20)
                 if len(desc_bytes) < 20:
                     break
@@ -291,6 +357,11 @@ def _parse_pe64(data: bytes, name: str) -> LoadedBinary:
                 if lookup_rva != 0 and first_thunk != 0:
                     t_idx = 0
                     while True:
+                        total_thunks += 1
+                        if total_thunks > MAX_IMPORTS:
+                            raise BinaryFormatError(
+                                f"{name}: too many imports (limit {MAX_IMPORTS})"
+                            )
                         thunk = binary.read_u64_rva(lookup_rva + t_idx * 8)
                         if thunk is None or thunk == 0:
                             break
@@ -308,6 +379,10 @@ def _parse_pe64(data: bytes, name: str) -> LoadedBinary:
         pdata_rva, pdata_size = data_dirs[3]
         if pdata_rva != 0 and pdata_size >= 12:
             raw_pdata = binary.read_rva(pdata_rva, pdata_size)
+            if len(raw_pdata) // 12 > MAX_FUNC_BOUNDS:
+                raise BinaryFormatError(
+                    f"{name}: too many .pdata entries (limit {MAX_FUNC_BOUNDS})"
+                )
             pdata_bounds_map: dict[int, tuple[int, int, str | None]] = {}
             for off in range(0, len(raw_pdata) - 11, 12):
                 begin_rva, end_rva, _unwind_rva = struct.unpack_from("<III", raw_pdata, off)
@@ -334,9 +409,11 @@ def _parse_pe64(data: bytes, name: str) -> LoadedBinary:
 def _read_cstr_from_blob(blob: bytes, offset: int) -> str:
     if offset < 0 or offset >= len(blob):
         return ""
-    nul = blob.find(b"\x00", offset)
-    raw = blob[offset:] if nul == -1 else blob[offset:nul]
-    return raw.decode("ascii", errors="replace")
+    # Cap name length and strip control bytes (terminal-escape injection).
+    end = min(len(blob), offset + MAX_NAME_CHARS)
+    nul = blob.find(b"\x00", offset, end)
+    raw = blob[offset:end] if nul == -1 else blob[offset:nul]
+    return sanitize_symbol_name(raw.decode("ascii", errors="replace"))
 
 
 def _parse_elf64(data: bytes, name: str) -> LoadedBinary:
@@ -366,6 +443,27 @@ def _parse_elf64(data: bytes, name: str) -> LoadedBinary:
     if e_machine != 62:
         raise BinaryFormatError(
             f"{name}: unsupported ELF machine {e_machine} (expected 62 / x86-64)"
+        )
+
+    # Extended numbering: counts that do not fit in the 16-bit header
+    # fields live in section header 0 (sh_size / sh_link / sh_info).
+    if e_shoff > 0 and (e_shnum == 0 or e_shstrndx == 0xFFFF or e_phnum == 0xFFFF):
+        if e_shentsize < 64 or e_shoff + 64 > len(data):
+            raise BinaryFormatError(f"{name}: invalid ELF section headers")
+        sh0 = struct.unpack_from("<IIQQQQIIQQ", data, e_shoff)
+        if e_shnum == 0:
+            e_shnum = sh0[5]
+        if e_shstrndx == 0xFFFF:
+            e_shstrndx = sh0[6]
+        if e_phnum == 0xFFFF:
+            e_phnum = sh0[7]
+    if e_phnum > MAX_ELF_PROGRAM_HEADERS:
+        raise BinaryFormatError(
+            f"{name}: too many ELF program headers ({e_phnum}, limit {MAX_ELF_PROGRAM_HEADERS})"
+        )
+    if e_shnum > MAX_ELF_SECTIONS:
+        raise BinaryFormatError(
+            f"{name}: too many ELF sections ({e_shnum}, limit {MAX_ELF_SECTIONS})"
         )
 
     aslr = e_type == 3  # ET_DYN
@@ -440,6 +538,7 @@ def _parse_elf64(data: bytes, name: str) -> LoadedBinary:
     func_bounds_map: dict[int, tuple[int, int, str | None]] = {}
     symtab_names_by_sec: dict[int, dict[int, str]] = {}
     all_sym_names: set[str] = set()
+    total_symbols = 0
 
     for idx, (
         _nm,
@@ -463,6 +562,9 @@ def _parse_elf64(data: bytes, name: str) -> LoadedBinary:
         strtab = data[str_off : str_off + str_sz]
         entsize = sh_entsz if sh_entsz >= 24 else 24
         count = sh_sz // entsize
+        total_symbols += count
+        if total_symbols > MAX_SYMBOLS:
+            raise BinaryFormatError(f"{name}: too many ELF symbols (limit {MAX_SYMBOLS})")
         idx_map: dict[int, str] = {}
         for s_idx in range(count):
             soff = sh_off + s_idx * entsize
@@ -486,6 +588,7 @@ def _parse_elf64(data: bytes, name: str) -> LoadedBinary:
         symtab_names_by_sec[idx] = idx_map
 
     iat_imports: dict[int, str] = {}
+    total_relocs = 0
     for _nm, sh_type, _fl, _addr, sh_off, sh_sz, sh_link, _info, _align, sh_entsz in shdrs:
         if sh_type != 4:  # SHT_RELA
             continue
@@ -494,6 +597,9 @@ def _parse_elf64(data: bytes, name: str) -> LoadedBinary:
         sym_map = symtab_names_by_sec.get(sh_link, {})
         entsize = sh_entsz if sh_entsz >= 24 else 24
         count = sh_sz // entsize
+        total_relocs += count
+        if total_relocs > MAX_IMPORTS:
+            raise BinaryFormatError(f"{name}: too many ELF relocations (limit {MAX_IMPORTS})")
         for r_idx in range(count):
             roff = sh_off + r_idx * entsize
             r_offset, r_info, _r_addend = struct.unpack_from("<QQq", data, roff)

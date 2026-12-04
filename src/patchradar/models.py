@@ -14,6 +14,11 @@ class Severity(str, Enum):
     INFO = "info"
 
 
+# Cap rendered diff lines per function in text/Markdown/HTML reports so a
+# huge modified function cannot produce an unbounded report.  JSON/SARIF
+# output stays complete.
+MAX_RENDER_DIFF_LINES = 2000
+
 SEVERITY_RANK: dict[Severity, int] = {
     Severity.INFO: 0,
     Severity.LOW: 1,

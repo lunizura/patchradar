@@ -18,6 +18,7 @@ from patchradar.matcher import diff_binaries
 from patchradar.models import SEVERITY_RANK, Severity
 from patchradar.oracle import verify_diff_engine
 from patchradar.report_html import generate_html_report
+from patchradar.text_safety import sanitize_display_text
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -129,15 +130,17 @@ def _cmd_triage(args: argparse.Namespace) -> int:
         return 0
 
     sys.stdout.write(
-        f"Triage: {report.v1_name} -> {report.v2_name} | "
+        f"Triage: {sanitize_display_text(report.v1_name)} -> "
+        f"{sanitize_display_text(report.v2_name)} | "
         f"Risk Score: {report.risk_score:.1f}/100.0 | "
         f"Findings (>={args.min_severity}): {len(filtered)}\n"
     )
     for f in filtered:
         rva_s = f"0x{f.rva_v2:x}" if f.rva_v2 is not None else "-"
         sys.stdout.write(
-            f"  [{f.severity.value.upper()}] {f.kind.value} @ {f.func_name} ({rva_s}): "
-            f"{f.summary}\n"
+            f"  [{f.severity.value.upper()}] {f.kind.value} @ "
+            f"{sanitize_display_text(f.func_name)} ({rva_s}): "
+            f"{sanitize_display_text(f.summary)}\n"
         )
     return 0
 
@@ -162,7 +165,7 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
     out = Path(args.output)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(html_text, encoding="utf-8")
-    sys.stdout.write(f"Wrote HTML report to {out}\n")
+    sys.stdout.write(f"Wrote HTML report to {sanitize_display_text(out)}\n")
     return 0
 
 
@@ -182,8 +185,15 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_inspect(args)
         parser.print_help()
         return 1
-    except (PatchRadarError, OSError) as exc:
-        sys.stderr.write(f"patchradar error: {exc}\n")
+    except BrokenPipeError:
+        # Downstream closed the pipe (e.g. `patchradar diff ... | head`).
+        try:
+            sys.stdout.close()
+        except OSError:
+            pass
+        return 1
+    except (PatchRadarError, OSError, UnicodeError) as exc:
+        sys.stderr.write(f"patchradar error: {sanitize_display_text(exc)}\n")
         return 1
 
 
