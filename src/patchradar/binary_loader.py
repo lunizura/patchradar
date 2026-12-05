@@ -3,9 +3,10 @@ from __future__ import annotations
 import os
 import stat
 import struct
-from dataclasses import dataclass
+from bisect import bisect_right
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Literal, NamedTuple
 
 from patchradar.errors import BinaryFormatError
 from patchradar.models import MitigationProfile
@@ -26,8 +27,7 @@ MAX_FUNC_BOUNDS = 1_000_000
 MAX_NAME_CHARS = 4096
 
 
-@dataclass(frozen=True)
-class SectionInfo:
+class SectionInfo(NamedTuple):
     name: str
     rva: int
     vsize: int
@@ -38,7 +38,7 @@ class SectionInfo:
     is_readonly: bool
 
 
-@dataclass
+@dataclass(slots=True)
 class LoadedBinary:
     name: str
     format: Literal["pe64", "elf64"]
@@ -52,8 +52,40 @@ class LoadedBinary:
     plt_imports: dict[int, str]
     func_bounds: list[tuple[int, int, str | None]]
     symbols_by_rva: dict[int, str]
+    # Lazily built lookup caches.  ``sections`` is treated as immutable
+    # after loading; mutating it after the first lookup is not supported.
+    _section_index: tuple[list[int], list[SectionInfo]] | None = field(
+        default=None, repr=False, compare=False
+    )
+    _cstring_cache: dict[int, str | None] = field(
+        default_factory=dict, repr=False, compare=False
+    )
+
+    def _lookup_index(self) -> tuple[list[int], list[SectionInfo]]:
+        if self._section_index is None:
+            usable = [sec for sec in self.sections if max(sec.vsize, sec.raw_size) > 0]
+            ordered = sorted(usable, key=lambda sec: sec.rva)
+            non_overlapping = all(
+                ordered[i].rva + max(ordered[i].vsize, ordered[i].raw_size)
+                <= ordered[i + 1].rva
+                for i in range(len(ordered) - 1)
+            )
+            if non_overlapping and ordered:
+                self._section_index = ([sec.rva for sec in ordered], ordered)
+            else:
+                # Overlapping sections: keep first-match linear semantics.
+                self._section_index = ([], [])
+        return self._section_index
 
     def find_section_by_rva(self, rva: int) -> SectionInfo | None:
+        starts, ordered = self._lookup_index()
+        if ordered:
+            idx = bisect_right(starts, rva) - 1
+            if idx < 0:
+                return None
+            sec = ordered[idx]
+            span = max(sec.vsize, sec.raw_size)
+            return sec if rva < sec.rva + span else None
         for sec in self.sections:
             span = max(sec.vsize, sec.raw_size)
             if span > 0 and sec.rva <= rva < sec.rva + span:
@@ -63,13 +95,12 @@ class LoadedBinary:
     def rva_to_offset(self, rva: int) -> int | None:
         if rva < 0:
             return None
-        for sec in self.sections:
-            span = max(sec.vsize, sec.raw_size)
-            if span > 0 and sec.rva <= rva < sec.rva + span:
-                rel = rva - sec.rva
-                if rel < sec.raw_size and sec.raw_offset + rel < len(self.raw_bytes):
-                    return sec.raw_offset + rel
-                return None
+        sec = self.find_section_by_rva(rva)
+        if sec is None:
+            return None
+        rel = rva - sec.rva
+        if rel < sec.raw_size and sec.raw_offset + rel < len(self.raw_bytes):
+            return sec.raw_offset + rel
         return None
 
     def read_rva(self, rva: int, size: int) -> bytes:
@@ -132,6 +163,18 @@ class LoadedBinary:
         return cleaned or None
 
     def read_cstring_at_rva(self, rva: int, max_len: int = 256) -> str | None:
+        if max_len == 256:
+            try:
+                return self._cstring_cache[rva]
+            except KeyError:
+                pass
+            result = self._read_cstring_at_rva(rva, max_len)
+            if len(self._cstring_cache) < 1_000_000:
+                self._cstring_cache[rva] = result
+            return result
+        return self._read_cstring_at_rva(rva, max_len)
+
+    def _read_cstring_at_rva(self, rva: int, max_len: int) -> str | None:
         sec = self.find_section_by_rva(rva)
         if sec is None or not sec.is_readonly:
             return None

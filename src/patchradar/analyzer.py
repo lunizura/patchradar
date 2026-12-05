@@ -1,10 +1,30 @@
 from __future__ import annotations
 
 import hashlib
+from bisect import bisect_right, insort
 
-from patchradar.binary_loader import LoadedBinary, SectionInfo
+from patchradar.binary_loader import MAX_FUNC_BOUNDS, LoadedBinary, SectionInfo
+from patchradar.errors import AnalysisError
 from patchradar.models import FunctionIR, NormInsn
 from patchradar.x86_ild import DecodedInsn, decode_stream
+
+# Total decoded instructions per binary.  Beyond this, the in-memory IR
+# (not the input file) is the resource risk, so fail with a typed error
+# instead of exhausting memory on a crafted or enormous code section.
+MAX_TOTAL_INSNS = 8_000_000
+
+_SINGLE_OPERAND_KEYS = frozenset(
+    {"80", "81", "82", "83", "c0", "c1", "c6", "c7", "d0", "d1", "d2", "d3", "f6", "f7", "fe", "ff"}
+)
+_RM_FIRST_KEYS = frozenset(
+    {
+        "00", "01", "08", "09", "10", "11", "18", "19", "20", "21", "28", "29",
+        "30", "31", "38", "39", "84", "85", "86", "87", "88", "89",
+    }
+)
+_REG_IN_OPCODE_KEYS = frozenset(
+    {f"{op:02x}" for op in range(0x50, 0x60)} | {f"{op:02x}" for op in range(0xB0, 0xC0)}
+)
 
 _REG64 = (
     "rax",
@@ -162,89 +182,16 @@ def _normalize_insn(
         if insn.has_modrm and insn.reg is not None:
             rm_str = _format_modrm_operand(insn, binary.image_base, span)
             # Distinguish single-operand Grp1/Grp3/Grp5 vs two-operand instructions
-            if insn.opcode_key in (
-                "80",
-                "81",
-                "82",
-                "83",
-                "c0",
-                "c1",
-                "c6",
-                "c7",
-                "d0",
-                "d1",
-                "d2",
-                "d3",
-                "f6",
-                "f7",
-                "fe",
-                "ff",
-            ):
+            if insn.opcode_key in _SINGLE_OPERAND_KEYS:
                 parts.append(rm_str)
             else:
                 reg_idx = insn.reg + (8 if insn.rex_r else 0)
                 reg_str = _reg_name(reg_idx, insn.op_size_64)
-                if insn.opcode_key in (
-                    "00",
-                    "01",
-                    "08",
-                    "09",
-                    "10",
-                    "11",
-                    "18",
-                    "19",
-                    "20",
-                    "21",
-                    "28",
-                    "29",
-                    "30",
-                    "31",
-                    "38",
-                    "39",
-                    "84",
-                    "85",
-                    "86",
-                    "87",
-                    "88",
-                    "89",
-                ):
+                if insn.opcode_key in _RM_FIRST_KEYS:
                     parts.append(f"{rm_str}, {reg_str}")
                 else:
                     parts.append(f"{reg_str}, {rm_str}")
-        elif insn.opcode_key in (
-            "50",
-            "51",
-            "52",
-            "53",
-            "54",
-            "55",
-            "56",
-            "57",
-            "58",
-            "59",
-            "5a",
-            "5b",
-            "5c",
-            "5d",
-            "5e",
-            "5f",
-            "b0",
-            "b1",
-            "b2",
-            "b3",
-            "b4",
-            "b5",
-            "b6",
-            "b7",
-            "b8",
-            "b9",
-            "ba",
-            "bb",
-            "bc",
-            "bd",
-            "be",
-            "bf",
-        ):
+        elif insn.opcode_key in _REG_IN_OPCODE_KEYS:
             op_val = int(insn.opcode_key, 16)
             reg_idx = (op_val & 7) + (8 if insn.rex_b else 0)
             parts.append(_reg_name(reg_idx, insn.op_size_64 or (0x50 <= op_val <= 0x5F)))
@@ -261,13 +208,13 @@ def _normalize_insn(
             norm_sig = parts[0]
 
     return NormInsn(
-        rva=insn.rva,
-        raw_hex=insn.raw.hex(),
-        mnemonic=insn.mnemonic,
-        norm_sig=norm_sig,
-        op_kind=insn.op_kind,
-        callee_symbol=callee_symbol,
-        string_xref=string_xref,
+        insn.rva,
+        insn.raw.hex(),
+        insn.mnemonic,
+        norm_sig,
+        insn.op_kind,
+        callee_symbol,
+        string_xref,
     )
 
 
@@ -375,46 +322,96 @@ def _discover_stripped_bounds(binary: LoadedBinary) -> list[tuple[int, int, str 
     return bounds
 
 
+class _IntervalIndex:
+    """Sorted interval starts with prefix-max ends for O(log n) coverage
+    checks (the previous linear scan made analysis O(functions^2))."""
+
+    def __init__(self, bounds: list[tuple[int, int, str | None]]) -> None:
+        self._bounds = list(bounds)
+        self._rebuild(self._bounds)
+        self._pending: list[tuple[int, int, str | None]] = []
+
+    def _rebuild(self, bounds: list[tuple[int, int, str | None]]) -> None:
+        ordered = sorted(bounds, key=lambda b: b[0])
+        self._starts = [b[0] for b in ordered]
+        self._prefix_max_end: list[int] = []
+        running = 0
+        for _start, end, _name in ordered:
+            running = max(running, end)
+            self._prefix_max_end.append(running)
+
+    def add(self, bound: tuple[int, int, str | None]) -> None:
+        self._pending.append(bound)
+        if len(self._pending) >= 1024:
+            self._bounds.extend(self._pending)
+            self._pending = []
+            self._rebuild(self._bounds)
+
+    def covers(self, rva: int) -> bool:
+        idx = bisect_right(self._starts, rva) - 1
+        if idx >= 0 and self._prefix_max_end[idx] > rva:
+            return True
+        return any(start <= rva < end for start, end, _nm in self._pending)
+
+    def next_start_after(self, rva: int) -> int | None:
+        idx = bisect_right(self._starts, rva)
+        candidates = [b[0] for b in self._pending if b[0] > rva]
+        if idx < len(self._starts):
+            candidates.append(self._starts[idx])
+        return min(candidates) if candidates else None
+
+
 def analyze_binary(binary: LoadedBinary) -> list[FunctionIR]:
     if binary.func_bounds:
         bounds = list(binary.func_bounds)
+        index = _IntervalIndex(bounds)
 
-        def _is_covered(rva: int) -> bool:
-            return any(start <= rva < end for start, end, _nm in bounds)
-
-        all_known_starts: set[int] = {b[0] for b in bounds}
-        all_known_starts.update(binary.exports_by_rva.keys())
-        all_known_starts.update(binary.symbols_by_rva.keys())
+        known_starts = sorted(
+            {b[0] for b in bounds}
+            | set(binary.exports_by_rva)
+            | set(binary.symbols_by_rva)
+        )
 
         for exp_rva, exp_name in sorted(binary.exports_by_rva.items()):
-            if not _is_covered(exp_rva):
+            if not index.covers(exp_rva):
                 sec = binary.find_section_by_rva(exp_rva)
                 if sec is not None and sec.is_exec:
                     sec_end = sec.rva + min(sec.vsize or sec.raw_size, sec.raw_size)
-                    next_starts = [r for r in all_known_starts if exp_rva < r <= sec_end]
-                    end_rva = min(next_starts) if next_starts else sec_end
+                    nxt_idx = bisect_right(known_starts, exp_rva)
+                    nxt = known_starts[nxt_idx] if nxt_idx < len(known_starts) else None
+                    end_rva = nxt if (nxt is not None and nxt <= sec_end) else sec_end
                     if end_rva > exp_rva:
-                        bounds.append((exp_rva, end_rva, exp_name))
-                        all_known_starts.add(exp_rva)
+                        bound = (exp_rva, end_rva, exp_name)
+                        bounds.append(bound)
+                        index.add(bound)
+                        insort(known_starts, exp_rva)
 
         # Also discover any unindexed internal functions reached via E8 call targets
         # (common in stripped ELF shared objects that only list exports in .dynsym).
         stripped_candidates = _discover_stripped_bounds(binary)
         for s_start, s_end, s_name in stripped_candidates:
-            if not _is_covered(s_start):
+            if not index.covers(s_start):
                 sec = binary.find_section_by_rva(s_start)
                 if sec is not None and sec.is_exec:
-                    next_known = [b[0] for b in bounds if b[0] > s_start]
-                    clamped_end = min(s_end, min(next_known)) if next_known else s_end
+                    next_known = index.next_start_after(s_start)
+                    clamped_end = min(s_end, next_known) if next_known else s_end
                     if clamped_end > s_start:
-                        bounds.append((s_start, clamped_end, s_name))
+                        bound = (s_start, clamped_end, s_name)
+                        bounds.append(bound)
+                        index.add(bound)
 
         bounds.sort(key=lambda b: b[0])
     else:
         bounds = _discover_stripped_bounds(binary)
 
+    if len(bounds) > MAX_FUNC_BOUNDS:
+        raise AnalysisError(
+            f"{binary.name}: too many functions ({len(bounds)}, limit {MAX_FUNC_BOUNDS})"
+        )
+
     image_span = _compute_image_span(binary)
     functions: list[FunctionIR] = []
+    total_insns = 0
     for start_rva, end_rva, opt_name in bounds:
         sec = binary.find_section_by_rva(start_rva)
         if sec is not None and sec.raw_size > 0:
@@ -427,6 +424,12 @@ def analyze_binary(binary: LoadedBinary) -> list[FunctionIR]:
         decoded = _trim_padding_insns(decode_stream(code, base_rva=start_rva))
         if not decoded:
             continue
+        total_insns += len(decoded)
+        if total_insns > MAX_TOTAL_INSNS:
+            raise AnalysisError(
+                f"{binary.name}: too many instructions to analyze "
+                f"(limit {MAX_TOTAL_INSNS}); split the binary or raise the cap"
+            )
 
         norm_insns = [_normalize_insn(d, binary, image_span) for d in decoded]
         norm_hash = hashlib.sha256(

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import struct
-from dataclasses import dataclass
+from typing import NamedTuple
 
 from patchradar.models import OpKind
 
@@ -115,9 +115,22 @@ _0F_NO_MODRM = frozenset(
 
 _0F_IMM8 = frozenset({0x70, 0x71, 0x72, 0x73, 0xA4, 0xAC, 0xBA, 0xC2, 0xC4, 0xC5, 0xC6})
 
+# Precomputed opcode_key strings and dispatch sets: decode_one is the hot
+# path for large binaries, so it avoids f-strings and linear tuple scans.
+_BYTE_KEYS: tuple[str, ...] = tuple(f"{i:02x}" for i in range(256))
+_0F_KEYS: tuple[str, ...] = tuple(f"0f:{i:02x}" for i in range(256))
+_ALU_MODRM_OPS = frozenset(
+    op
+    for row in range(8)
+    for op in (row * 8, row * 8 + 1, row * 8 + 2, row * 8 + 3)
+)
+_ALU_IMM8_OPS = frozenset({0x04, 0x0C, 0x14, 0x1C, 0x24, 0x2C, 0x34, 0x3C})
+_ALU_IMM32_OPS = frozenset({0x05, 0x0D, 0x15, 0x1D, 0x25, 0x2D, 0x35, 0x3D})
 
-@dataclass(frozen=True)
-class DecodedInsn:
+
+# NamedTuple, not a frozen dataclass: one instance is built per decoded
+# instruction and dataclass __init__ dominated decode time (~6x slower).
+class DecodedInsn(NamedTuple):
     rva: int
     offset: int
     length: int
@@ -189,32 +202,64 @@ def decode_one(code: bytes, offset: int = 0, base_rva: int = 0) -> DecodedInsn:
     addr_size_32 = False
     has_f3 = False
     has_f2 = False
-
-    while pos < end_limit and code[pos] in _LEGACY_PREFIXES:
-        p = code[pos]
-        if p == 0x66:
-            op_size_16 = True
-        elif p == 0x67:
-            addr_size_32 = True
-        elif p == 0xF3:
-            has_f3 = True
-        elif p == 0xF2:
-            has_f2 = True
-        pos += 1
-
-    if pos >= end_limit:
-        return _fallback_insn(code, offset, pos - offset, rva)
-
     rex_w = False
     rex_r = False
     rex_x = False
     rex_b = False
+    rex_seen = False
+
+    while pos < end_limit:
+        p = code[pos]
+        if p in _LEGACY_PREFIXES:
+            if p == 0x66:
+                op_size_16 = True
+            elif p == 0x67:
+                addr_size_32 = True
+            elif p == 0xF3:
+                has_f3 = True
+            elif p == 0xF2:
+                has_f2 = True
+            rex_w = rex_r = rex_x = rex_b = False
+            pos += 1
+        elif 0x40 <= p <= 0x4F:
+            rex_w = bool(p & 0x08)
+            rex_r = bool(p & 0x04)
+            rex_x = bool(p & 0x02)
+            rex_b = bool(p & 0x01)
+            rex_seen = True
+            pos += 1
+        else:
+            break
+
+    if pos >= end_limit:
+        return _fallback_insn(code, offset, pos - offset, rva)
+
     vex_mode = False
     vex_map = 0
     opcode_key = ""
 
     b = code[pos]
-    if b == 0xC5 and pos + 2 < end_limit:
+    if (
+        b == 0x62
+        and pos == offset
+        and pos + 4 < end_limit
+        and (code[pos + 1] & 0x0C) == 0
+        and (code[pos + 1] & 0x03) != 0
+    ):
+        # EVEX (AVX-512): 62 [R X B R' 00 mm] [W vvvv 1 pp] [z L' L b V' aaa]
+        # opcode ModR/M...  Length decoding only, like VEX below; without
+        # this, AVX-512 code desynchronizes the whole stream.
+        vex_mode = True
+        vex_b1 = code[pos + 1]
+        vex_b2 = code[pos + 2]
+        vex_map = vex_b1 & 0x03
+        rex_r = not bool(vex_b1 & 0x80)
+        rex_x = not bool(vex_b1 & 0x40)
+        rex_b = not bool(vex_b1 & 0x20)
+        rex_w = bool(vex_b2 & 0x80)
+        opcode_key = f"evex:{vex_map:02x}:{vex_b2 & 0x03:02x}"
+        pos += 4
+    elif b == 0xC5 and not rex_seen and pos + 2 < end_limit:
         # 2-byte VEX: C5 [R vvvv L pp] opcode
         vex_mode = True
         vex_map = 1
@@ -222,7 +267,7 @@ def decode_one(code: bytes, offset: int = 0, base_rva: int = 0) -> DecodedInsn:
         rex_r = not bool(vex_b1 & 0x80)
         opcode_key = f"vex2:{vex_b1 & 0x07:02x}"
         pos += 2
-    elif b == 0xC4 and pos + 3 < end_limit:
+    elif b == 0xC4 and not rex_seen and pos + 3 < end_limit:
         # 3-byte VEX: C4 [R X B mmmmm] [W vvvv L pp] opcode
         vex_mode = True
         vex_b1 = code[pos + 1]
@@ -234,12 +279,6 @@ def decode_one(code: bytes, offset: int = 0, base_rva: int = 0) -> DecodedInsn:
         rex_w = bool(vex_b2 & 0x80)
         opcode_key = f"vex3:{vex_map:02x}:{vex_b2 & 0x07:02x}"
         pos += 3
-    elif 0x40 <= b <= 0x4F:
-        rex_w = bool(b & 0x08)
-        rex_r = bool(b & 0x04)
-        rex_x = bool(b & 0x02)
-        rex_b = bool(b & 0x01)
-        pos += 1
 
     if pos >= end_limit:
         return _fallback_insn(code, offset, pos - offset, rva)
@@ -269,21 +308,22 @@ def decode_one(code: bytes, offset: int = 0, base_rva: int = 0) -> DecodedInsn:
         op = code[pos]
         pos += 1
         opcode_key = f"{opcode_key}:{op:02x}"
-        if vex_map == 1 and op == 0x77:
+        kind = "evex" if opcode_key.startswith("evex:") else "vex"
+        if vex_map == 1 and op == 0x77 and kind == "vex":
             mnemonic = "vzeroupper"
             has_modrm = False
         elif vex_map == 3:
             has_modrm = True
             imm_size = 1
-            mnemonic = f"vex_0f3a_{op:02x}"
+            mnemonic = f"{kind}_0f3a_{op:02x}"
         elif vex_map == 2:
             has_modrm = True
-            mnemonic = f"vex_0f38_{op:02x}"
+            mnemonic = f"{kind}_0f38_{op:02x}"
         else:
             has_modrm = True
             if op in (0x70, 0x71, 0x72, 0x73, 0xC2, 0xC4, 0xC5, 0xC6):
                 imm_size = 1
-            mnemonic = f"vex_{op:02x}"
+            mnemonic = f"{kind}_{op:02x}"
     else:
         op = code[pos]
         pos += 1
@@ -313,7 +353,7 @@ def decode_one(code: bytes, offset: int = 0, base_rva: int = 0) -> DecodedInsn:
                 mnemonic = f"op_0f3a_{op3:02x}"
             elif 0x80 <= op2 <= 0x8F:
                 cc = op2 & 0xF
-                opcode_key = f"0f:{op2:02x}"
+                opcode_key = _0F_KEYS[op2]
                 mnemonic = _JCC_MNEMONICS[cc]
                 op_kind = _JCC_OP_KINDS[cc]
                 imm_size = 4
@@ -321,18 +361,18 @@ def decode_one(code: bytes, offset: int = 0, base_rva: int = 0) -> DecodedInsn:
                 is_jcc = True
             elif 0x40 <= op2 <= 0x4F:
                 cc = op2 & 0xF
-                opcode_key = f"0f:{op2:02x}"
+                opcode_key = _0F_KEYS[op2]
                 mnemonic = f"cmov{_JCC_MNEMONICS[cc][1:]}"
                 op_kind = "mov_lea"
                 has_modrm = True
             elif 0x90 <= op2 <= 0x9F:
                 cc = op2 & 0xF
-                opcode_key = f"0f:{op2:02x}"
+                opcode_key = _0F_KEYS[op2]
                 mnemonic = f"set{_JCC_MNEMONICS[cc][1:]}"
                 op_kind = "mov_lea"
                 has_modrm = True
             elif op2 in _0F_NO_MODRM:
-                opcode_key = f"0f:{op2:02x}"
+                opcode_key = _0F_KEYS[op2]
                 if op2 == 0x05:
                     mnemonic = "syscall"
                 elif op2 == 0x0B:
@@ -349,7 +389,7 @@ def decode_one(code: bytes, offset: int = 0, base_rva: int = 0) -> DecodedInsn:
                 else:
                     mnemonic = f"op_0f_{op2:02x}"
             else:
-                opcode_key = f"0f:{op2:02x}"
+                opcode_key = _0F_KEYS[op2]
                 has_modrm = True
                 if op2 in _0F_IMM8:
                     imm_size = 1
@@ -378,53 +418,20 @@ def decode_one(code: bytes, offset: int = 0, base_rva: int = 0) -> DecodedInsn:
                 else:
                     mnemonic = f"op_0f_{op2:02x}"
         else:
-            opcode_key = f"{op:02x}"
+            opcode_key = _BYTE_KEYS[op]
             imm32_or_16 = 2 if (op_size_16 and not rex_w) else 4
 
-            if op in (
-                0x00,
-                0x01,
-                0x02,
-                0x03,
-                0x08,
-                0x09,
-                0x0A,
-                0x0B,
-                0x10,
-                0x11,
-                0x12,
-                0x13,
-                0x18,
-                0x19,
-                0x1A,
-                0x1B,
-                0x20,
-                0x21,
-                0x22,
-                0x23,
-                0x28,
-                0x29,
-                0x2A,
-                0x2B,
-                0x30,
-                0x31,
-                0x32,
-                0x33,
-                0x38,
-                0x39,
-                0x3A,
-                0x3B,
-            ):
+            if op in _ALU_MODRM_OPS:
                 has_modrm = True
                 row = op >> 3
                 mnemonic = _ALU_ROW_MNEMONICS[row]
                 op_kind = "cmp_test" if row == 7 else "alu"
-            elif op in (0x04, 0x0C, 0x14, 0x1C, 0x24, 0x2C, 0x34, 0x3C):
+            elif op in _ALU_IMM8_OPS:
                 imm_size = 1
                 row = op >> 3
                 mnemonic = _ALU_ROW_MNEMONICS[row]
                 op_kind = "cmp_test" if row == 7 else "alu"
-            elif op in (0x05, 0x0D, 0x15, 0x1D, 0x25, 0x2D, 0x35, 0x3D):
+            elif op in _ALU_IMM32_OPS:
                 imm_size = imm32_or_16
                 row = op >> 3
                 mnemonic = _ALU_ROW_MNEMONICS[row]
@@ -753,37 +760,38 @@ def decode_one(code: bytes, offset: int = 0, base_rva: int = 0) -> DecodedInsn:
         if opcode_key in ("a4", "a5", "aa", "ab"):
             mnemonic = f"rep_{mnemonic}"
 
+    # Positional args in DecodedInsn field order (hot path).
     return DecodedInsn(
-        rva=rva,
-        offset=offset,
-        length=length,
-        raw=code[offset:pos],
-        opcode_key=opcode_key,
-        mnemonic=mnemonic,
-        op_kind=op_kind,
-        has_modrm=has_modrm,
-        mod=mod,
-        reg=reg,
-        rm=rm,
-        sib=sib,
-        is_rip_rel=is_rip_rel,
-        disp=disp,
-        disp_size=disp_size,
-        imm=imm,
-        imm_size=imm_size,
-        rel_target_rva=rel_target_rva,
-        rip_target_rva=rip_target_rva,
-        is_direct_call=is_direct_call,
-        is_indirect_call=is_indirect_call,
-        is_direct_jmp=is_direct_jmp,
-        is_indirect_jmp=is_indirect_jmp,
-        is_jcc=is_jcc,
-        op_size_64=rex_w,
-        op_size_16=op_size_16,
-        addr_size_32=addr_size_32,
-        rex_r=rex_r,
-        rex_x=rex_x,
-        rex_b=rex_b,
+        rva,
+        offset,
+        length,
+        code[offset:pos],
+        opcode_key,
+        mnemonic,
+        op_kind,
+        has_modrm,
+        mod,
+        reg,
+        rm,
+        sib,
+        is_rip_rel,
+        disp,
+        disp_size,
+        imm,
+        imm_size,
+        rel_target_rva,
+        rip_target_rva,
+        is_direct_call,
+        is_indirect_call,
+        is_direct_jmp,
+        is_indirect_jmp,
+        is_jcc,
+        rex_w,
+        op_size_16,
+        addr_size_32,
+        rex_r,
+        rex_x,
+        rex_b,
     )
 
 
@@ -791,41 +799,44 @@ def _fallback_insn(code: bytes, offset: int, length: int, rva: int) -> DecodedIn
     actual_len = max(1, min(length, 15, len(code) - offset))
     raw = code[offset : offset + actual_len]
     return DecodedInsn(
-        rva=rva,
-        offset=offset,
-        length=actual_len,
-        raw=raw,
-        opcode_key="db",
-        mnemonic="db",
-        op_kind="other",
-        has_modrm=False,
-        mod=None,
-        reg=None,
-        rm=None,
-        sib=None,
-        is_rip_rel=False,
-        disp=None,
-        disp_size=0,
-        imm=None,
-        imm_size=0,
-        rel_target_rva=None,
-        rip_target_rva=None,
-        is_direct_call=False,
-        is_indirect_call=False,
-        is_direct_jmp=False,
-        is_indirect_jmp=False,
-        is_jcc=False,
-        op_size_64=False,
-        op_size_16=False,
-        addr_size_32=False,
+        rva,
+        offset,
+        actual_len,
+        raw,
+        "db",
+        "db",
+        "other",
+        False,
+        None,
+        None,
+        None,
+        None,
+        False,
+        None,
+        0,
+        None,
+        0,
+        None,
+        None,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
     )
 
 
 def decode_stream(code: bytes, base_rva: int = 0) -> list[DecodedInsn]:
     insns: list[DecodedInsn] = []
+    append = insns.append
+    decode = decode_one
     pos = 0
-    while pos < len(code):
-        insn = decode_one(code, offset=pos, base_rva=base_rva)
-        insns.append(insn)
+    end = len(code)
+    while pos < end:
+        insn = decode(code, pos, base_rva)
+        append(insn)
         pos += insn.length
     return insns

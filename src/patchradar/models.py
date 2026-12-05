@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 
 class Severity(str, Enum):
@@ -49,8 +49,7 @@ FINDING_SEVERITY: dict[FindingKind, Severity] = {
 }
 
 
-@dataclass(frozen=True)
-class MitigationProfile:
+class MitigationProfile(NamedTuple):
     aslr: bool
     nx: bool
     cfg_or_relro: bool
@@ -81,8 +80,7 @@ OpKind = Literal[
 ]
 
 
-@dataclass(frozen=True)
-class NormInsn:
+class NormInsn(NamedTuple):
     rva: int
     raw_hex: str
     mnemonic: str
@@ -103,7 +101,7 @@ class NormInsn:
         }
 
 
-@dataclass
+@dataclass(slots=True)
 class FunctionIR:
     rva: int
     size: int
@@ -129,7 +127,7 @@ class FunctionIR:
         }
 
 
-@dataclass
+@dataclass(slots=True)
 class DiffLine:
     tag: Literal["equal", "delete", "insert"]
     v1_rva: int | None
@@ -147,7 +145,7 @@ class DiffLine:
         }
 
 
-@dataclass
+@dataclass(slots=True)
 class FuncMatch:
     status: Literal["unchanged", "modified", "added", "removed"]
     fn_v1: FunctionIR | None
@@ -167,7 +165,7 @@ class FuncMatch:
         }
 
 
-@dataclass
+@dataclass(slots=True)
 class SecurityFinding:
     kind: FindingKind
     severity: Severity
@@ -191,7 +189,7 @@ class SecurityFinding:
         }
 
 
-@dataclass
+@dataclass(slots=True)
 class PatchDiffReport:
     format: Literal["pe64", "elf64"]
     v1_name: str
