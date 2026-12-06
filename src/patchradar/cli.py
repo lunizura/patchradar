@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
 from patchradar import __version__
+from patchradar.batch import diff_directories, render_batch_markdown, render_batch_text
 from patchradar.binary_loader import load_binary
 from patchradar.errors import PatchRadarError
 from patchradar.exporters import (
@@ -46,6 +48,12 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Exit with code 2 if any finding meets or exceeds this severity",
     )
     p_diff.add_argument("-o", "--output", default=None, help="Write output to file")
+    p_diff.add_argument(
+        "--color",
+        choices=["auto", "always", "never"],
+        default="auto",
+        help="Colorize text output (default: auto = tty only, honors NO_COLOR)",
+    )
 
     # triage
     p_triage = sub.add_parser("triage", help="List security patch triage findings")
@@ -77,6 +85,32 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Output HTML file path (default: patchradar_report.html)",
     )
 
+    # batch
+    p_batch = sub.add_parser(
+        "batch", help="Diff two directory trees of binaries (patch-drop triage)"
+    )
+    p_batch.add_argument("v1_dir", help="Baseline directory tree (v1)")
+    p_batch.add_argument("v2_dir", help="Patched directory tree (v2)")
+    p_batch.add_argument(
+        "--format",
+        choices=["text", "json", "markdown"],
+        default="text",
+        help="Output format (default: text)",
+    )
+    p_batch.add_argument(
+        "--fail-on",
+        choices=["critical", "high", "medium", "low"],
+        default=None,
+        help="Exit with code 2 if any finding meets or exceeds this severity",
+    )
+    p_batch.add_argument("-o", "--output", default=None, help="Write output to file")
+    p_batch.add_argument(
+        "--color",
+        choices=["auto", "always", "never"],
+        default="auto",
+        help="Colorize text output (default: auto = tty only, honors NO_COLOR)",
+    )
+
     return parser
 
 
@@ -91,10 +125,18 @@ def _write_output(text: str, out_path: str | None) -> None:
             sys.stdout.write("\n")
 
 
+def _use_color(choice: str, output: str | None) -> bool:
+    if choice == "always":
+        return True
+    if choice == "never" or output is not None:
+        return False
+    return sys.stdout.isatty() and "NO_COLOR" not in os.environ
+
+
 def _cmd_diff(args: argparse.Namespace) -> int:
     report = diff_binaries(args.v1, args.v2)
     if args.format == "text":
-        rendered = render_text_diff(report, color=False)
+        rendered = render_text_diff(report, color=_use_color(args.color, args.output))
     elif args.format == "json":
         rendered = report.to_json() + "\n"
     elif args.format == "sarif":
@@ -102,7 +144,7 @@ def _cmd_diff(args: argparse.Namespace) -> int:
     elif args.format == "markdown":
         rendered = render_markdown_summary(report)
     else:
-        rendered = render_text_diff(report, color=False)
+        rendered = render_text_diff(report, color=_use_color(args.color, args.output))
 
     _write_output(rendered, args.output)
 
@@ -110,6 +152,20 @@ def _cmd_diff(args: argparse.Namespace) -> int:
         thresh = SEVERITY_RANK[Severity(args.fail_on)]
         if any(SEVERITY_RANK[f.severity] >= thresh for f in report.findings):
             return 2
+    return 0
+
+
+def _cmd_batch(args: argparse.Namespace) -> int:
+    report = diff_directories(args.v1_dir, args.v2_dir)
+    if args.format == "json":
+        rendered = json.dumps(report.to_dict(), indent=2) + "\n"
+    elif args.format == "markdown":
+        rendered = render_batch_markdown(report)
+    else:
+        rendered = render_batch_text(report, color=_use_color(args.color, args.output))
+    _write_output(rendered, args.output)
+    if args.fail_on is not None and report.has_finding_at_least(Severity(args.fail_on)):
+        return 2
     return 0
 
 
@@ -183,6 +239,8 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_verify()
         if args.command == "inspect":
             return _cmd_inspect(args)
+        if args.command == "batch":
+            return _cmd_batch(args)
         parser.print_help()
         return 1
     except BrokenPipeError:
