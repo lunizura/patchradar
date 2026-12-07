@@ -25,6 +25,8 @@
 - **4-Tier Bipartite Function Matcher:** Matches by symbol/export, exact `norm_hash` (resilient to stripped binaries & RVA shifts), string-xref + import anchors, and `SequenceMatcher` instruction similarity.
 - **Silent 1-Day CVE Patch Triage:** Detects `UNSAFE_SINK_REPLACED` (`CRITICAL`), `BOUNDS_CHECK_ADDED` (`HIGH`), `INT_OVERFLOW_GUARD_ADDED` (`HIGH`), `MITIGATION_REGRESSION` (`HIGH`), `NULL_CHECK_ADDED` (`MEDIUM`), `ATTACK_SURFACE_ADDED` (`LOW`), and `MITIGATION_HARDENED` (`INFO`).
 - **Git `textconv` Driver, SARIF 2.1.0 & Dark-Mode HTML5 Inspector:** Integrate directly into `git diff`, GitHub Code Scanning, PR comments, and standalone HTML5 side-by-side disassembly reviews.
+- **Batch Patch-Drop Triage:** `patchradar batch <old_dir> <new_dir>` pairs every PE32+/ELF64 binary by relative path across two directory trees (extensionless ELF/PE detected by magic), diffs each pair, and ranks files by risk so the most security-relevant silent patches surface first — with text/JSON/Markdown output and a `--fail-on` CI gate.
+- **Hardened Against Hostile Binaries:** Symbol/import/file names are sanitized before they reach a terminal or report (no ANSI/OSC escape or Markdown fence injection), header-driven counts and input size are capped, and matcher/diff complexity is bounded so crafted or enormous binaries cannot exhaust memory or time.
 
 ---
 
@@ -89,7 +91,17 @@ patchradar inspect examples/samples/codec_v1.dll examples/samples/codec_v2.dll -
 
 # Run 3-Gate Relocation-Immunity & CVE-Recall Oracle
 patchradar verify
+
+# Batch-triage a whole patch drop: pair binaries by relative path,
+# rank by risk, fail CI on high-or-above findings
+patchradar batch ./before ./after --format markdown --fail-on high -o batch.md
 ```
+
+Text output is colorized on a TTY (`--color auto|always|never`, honors `NO_COLOR`).
+
+## Limits
+
+Inputs are treated as untrusted: files over 512 MiB, PE section counts over the spec maximum (96), and symbol/import/function/instruction counts beyond generous caps are rejected with a typed error instead of exhausting resources. Function matching is exact while candidate budgets allow; for very large stripped binaries (over ~1M unmatched candidate pairs) tier-4 matching switches to rare-signature/shared-block candidate generation, and diffs of huge repetitive functions use block alignment — both keep runtime near-linear at a small, documented accuracy cost in pathological cases. Rendered text/Markdown/HTML diffs cap at 2000 lines per function; JSON/SARIF output is always complete.
 
 ---
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "patchradar"
-version = "0.1.0"
+version = "0.2.0"
 description = "Zero-dependency PE32+/ELF64 semantic binary patch differ, Git textconv driver, and silent CVE patch hunter"
 readme = "README.md"
 requires-python = ">=3.10"
