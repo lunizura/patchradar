@@ -1,11 +1,20 @@
 # patchradar
 
 [![CI](https://github.com/lunizura/patchradar/actions/workflows/ci.yml/badge.svg)](https://github.com/lunizura/patchradar/actions/workflows/ci.yml)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-HTML5%20Inspector-38bdf8)](https://lunizura.github.io/patchradar/)
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)
 ![Zero Dependencies](https://img.shields.io/badge/dependencies-0%20(stdlib%20only)-brightgreen.svg)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)
 
 **`patchradar`** is a zero-dependency PE32+ (`.exe`/`.dll`/`.sys`) and ELF64 semantic binary patch differ, Git `textconv` driver, silent vulnerability-patch ("1-day") detector, CI SARIF 2.1.0 security gate, and standalone dark-mode HTML5 side-by-side disassembly diff inspector — built purely on the Python standard library.
+
+**[Launch Live Interactive HTML5 Demo ->](https://lunizura.github.io/patchradar/)**
+
+<p align="center">
+  <a href="https://lunizura.github.io/patchradar/">
+    <img src="docs/preview.png" alt="patchradar Interactive HTML5 Inspector" width="100%">
+  </a>
+</p>
 
 ---
 
@@ -22,6 +31,8 @@
 ## Installation
 
 ```bash
+pip install git+https://github.com/lunizura/patchradar.git
+# Or install from a local clone:
 pip install -e .
 ```
 
@@ -85,3 +96,17 @@ patchradar verify
 ## License
 
 MIT License — see [LICENSE](LICENSE).
+
+---
+
+## Part of the Binary, Reverse Engineering & 3D Toolkit
+
+| Tool | Focus | Live Demo |
+| :--- | :--- | :---: |
+| [`glbdiff`](https://github.com/lunizura/glbdiff) | Semantic diff, CI budget gate & 3D HTML5 inspector for glTF/GLB assets | [Live Demo](https://lunizura.github.io/glbdiff/) |
+| **`patchradar`** | PE32+/ELF64 semantic binary patch differ, 1-day CVE triage & SARIF gate | [Live Demo](https://lunizura.github.io/patchradar/) |
+| [`wirespec`](https://github.com/lunizura/wirespec) | PCAP/PCAPNG protocol RE -> Wireshark Lua, Kaitai `.ksy` & C++20 dissectors | [Live Demo](https://lunizura.github.io/wirespec/) |
+| [`codecforge`](https://github.com/lunizura/codecforge) | Infer unknown binary formats -> round-trip-verified Python/C++20/Kaitai codecs | [Live Demo](https://lunizura.github.io/codecforge/) |
+| [`dllshim`](https://github.com/lunizura/dllshim) | NONAME/DATA-safe x64 Windows proxy DLLs & Win64 C++20 live JSONL API tracers | [Live Demo](https://lunizura.github.io/dllshim/) |
+| [`structforge`](https://github.com/lunizura/structforge) | PE64/ELF64 RTTI & VTable harvester, heap-dump struct recovery & C++20 SDKs | [Live Demo](https://lunizura.github.io/structforge/) |
+| [`sigforge`](https://github.com/lunizura/sigforge) | Compiler-resilient x86-64 AOB signature synthesis & AVX2 C++20 scanners | [Live Demo](https://lunizura.github.io/sigforge/) |

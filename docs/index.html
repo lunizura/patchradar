@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PatchRadar Diff: codec_v1.dll vs codec_v2.dll</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0f172a;
+    --card: #1e293b;
+    --border: #334155;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --del-bg: rgba(239, 68, 68, 0.16);
+    --ins-bg: rgba(34, 197, 94, 0.16);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 24px;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.5;
+  }
+  .container { max-width: 1320px; margin: 0 auto; }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    margin-bottom: 24px;
+  }
+  h1, h2, h3 { margin: 0 0 8px 0; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 18px;
+    margin-bottom: 20px;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 16px;
+    margin-bottom: 20px;
+  }
+  .stat-val { font-size: 1.8rem; font-weight: 700; }
+  .gauge-track {
+    width: 100%;
+    height: 12px;
+    background: #0b1120;
+    border-radius: 999px;
+    overflow: hidden;
+    margin-top: 8px;
+  }
+  .gauge-fill { height: 100%; width: 79.0%; background: #ef4444; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td {
+    border-bottom: 1px solid var(--border);
+    padding: 8px 10px;
+    text-align: left;
+    vertical-align: top;
+  }
+  th { color: var(--muted); font-size: 0.85rem; text-transform: uppercase; }
+  .sev-pill, .badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 700;
+  }
+  .badge-on { background: #064e3b; color: #a7f3d0; }
+  .badge-off { background: #334155; color: #cbd5e1; }
+  .badge-hard { background: #1e3a8a; color: #bfdbfe; }
+  .badge-reg { background: #7f1d1d; color: #fecaca; }
+  .diff-hdr {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+  }
+  .meta, .muted, .evidence { color: var(--muted); font-size: 0.88rem; }
+  .diff-table td { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.85rem; padding: 4px 8px; }
+  .diff-table .rva { width: 88px; color: var(--muted); user-select: none; }
+  .diff-table .code { width: calc(50% - 88px); white-space: pre-wrap; word-break: break-word; }
+  .cell-del { background: var(--del-bg); color: #fecaca; }
+  .cell-ins { background: var(--ins-bg); color: #bbf7d0; }
+  .cell-empty { background: rgba(15, 23, 42, 0.5); }
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <div>
+      <h1>PatchRadar Semantic Patch Inspector</h1>
+      <div class="meta">codec_v1.dll &rarr; codec_v2.dll &middot; Format: <code>PE64</code></div>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <div class="muted">Risk Score</div>
+      <div class="stat-val" style="color:#ef4444">79.0 / 100</div>
+      <div class="gauge-track"><div class="gauge-fill"></div></div>
+    </div>
+    <div class="card">
+      <div class="muted">Function Accounting</div>
+      <div class="stat-val">2 unchanged</div>
+      <div class="meta">3 modified &middot; 1 added &middot; 0 removed</div>
+    </div>
+    <div class="card">
+      <div class="muted">Security Signals</div>
+      <div class="stat-val">5 findings</div>
+      <div class="meta">Silent CVE &amp; hardening heuristics</div>
+    </div>
+  </div>
+
+  <section class="card">
+    <h2>Mitigation Matrix</h2>
+    <table>
+      <thead><tr><th>Mitigation</th><th>v1</th><th>v2</th><th>Delta</th></tr></thead>
+      <tbody>
+        <tr><td>ASLR</td><td>True</td><td>True</td><td><span class="badge badge-on">ENABLED</span></td></tr>
+        <tr><td>NX / DEP</td><td>True</td><td>True</td><td><span class="badge badge-on">ENABLED</span></td></tr>
+        <tr><td>CFG / RELRO</td><td>False</td><td>True</td><td><span class="badge badge-hard">HARDENED (OFF &rarr; ON)</span></td></tr>
+        <tr><td>Stack Cookie</td><td>True</td><td>True</td><td><span class="badge badge-on">ENABLED</span></td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="card">
+    <h2>Security Findings Leaderboard</h2>
+    <table>
+      <thead><tr><th>Severity</th><th>Rule</th><th>Function</th><th>v2 RVA</th><th>Summary</th><th>Evidence</th></tr></thead>
+      <tbody><tr><td><span class="sev-pill" style="background:#7f1d1d;color:#fecaca">CRITICAL</span></td><td><code>unsafe_sink_replaced</code></td><td><code>format_banner</code></td><td><code>0x10a0</code></td><td>Unsafe sink(s) sprintf replaced with snprintf in format_banner</td><td class="evidence">v1 imports: [&#x27;sprintf&#x27;]<br>v2 imports: [&#x27;snprintf&#x27;]</td></tr><tr><td><span class="sev-pill" style="background:#7c2d12;color:#fed7aa">HIGH</span></td><td><code>int_overflow_guard_added</code></td><td><code>alloc_frame</code></td><td><code>0x1080</code></td><td>Integer overflow guard (jo rel_branch) added after arithmetic in alloc_frame</td><td class="evidence">prev: imul ecx, edx<br>guard: jo rel_branch @ 0x1087</td></tr><tr><td><span class="sev-pill" style="background:#7c2d12;color:#fed7aa">HIGH</span></td><td><code>bounds_check_added</code></td><td><code>parse_packet</code></td><td><code>0x1060</code></td><td>Bounds check (cmp ecx, imm:0x100; ja rel_branch) added in parse_packet</td><td class="evidence">cmp ecx, imm:0x100 @ 0x1064<br>ja rel_branch @ 0x106a</td></tr><tr><td><span class="sev-pill" style="background:#1e3a8a;color:#bfdbfe">LOW</span></td><td><code>attack_surface_added</code></td><td><code>validate_header</code></td><td><code>0x1020</code></td><td>Newly exported function validate_header added to attack surface</td><td class="evidence">export validate_header @ 0x1020 (16 bytes)</td></tr><tr><td><span class="sev-pill" style="background:#064e3b;color:#a7f3d0">INFO</span></td><td><code>mitigation_hardened</code></td><td><code>&lt;binary&gt;</code></td><td><code>-</code></td><td>Binary mitigation hardened: CFG/RELRO enabled in v2</td><td class="evidence">cfg_or_relro: False -&gt; True</td></tr></tbody>
+    </table>
+  </section>
+
+  <h2>Side-by-Side Normalized Disassembly Diffs</h2>
+  <section class="card diff-card"><div class="diff-hdr"><h3><code>parse_packet</code></h3><span class="meta">v1: <code>0x1030</code> &rarr; v2: <code>0x1060</code> | tier: <code>tier1_symbol</code> | sim: <strong>85.7%</strong></span></div><table class="diff-table"><thead><tr><th>v1 RVA</th><th>codec_v1.dll</th><th>v2 RVA</th><th>codec_v2.dll</th></tr></thead><tbody><tr><td class="rva cell-eq">0x1030</td><td class="code cell-eq">push rbp</td><td class="rva cell-eq">0x1060</td><td class="code cell-eq">push rbp</td></tr><tr><td class="rva cell-eq">0x1031</td><td class="code cell-eq">mov rbp, rsp</td><td class="rva cell-eq">0x1061</td><td class="code cell-eq">mov rbp, rsp</td></tr><tr><td class="rva cell-empty"></td><td class="code cell-empty"></td><td class="rva cell-ins">0x1064</td><td class="code cell-ins">cmp ecx, imm:0x100</td></tr><tr><td class="rva cell-empty"></td><td class="code cell-empty"></td><td class="rva cell-ins">0x106a</td><td class="code cell-ins">ja rel_branch</td></tr><tr><td class="rva cell-eq">0x1034</td><td class="code cell-eq">mov [rdi+rcx], eax</td><td class="rva cell-eq">0x106c</td><td class="code cell-eq">mov [rdi+rcx], eax</td></tr><tr><td class="rva cell-eq">0x1037</td><td class="code cell-eq">xor eax, eax</td><td class="rva cell-eq">0x106f</td><td class="code cell-eq">xor eax, eax</td></tr><tr><td class="rva cell-eq">0x1039</td><td class="code cell-eq">pop rbp</td><td class="rva cell-eq">0x1071</td><td class="code cell-eq">pop rbp</td></tr><tr><td class="rva cell-eq">0x103a</td><td class="code cell-eq">ret</td><td class="rva cell-eq">0x1072</td><td class="code cell-eq">ret</td></tr></tbody></table></section><section class="card diff-card"><div class="diff-hdr"><h3><code>alloc_frame</code></h3><span class="meta">v1: <code>0x1040</code> &rarr; v2: <code>0x1080</code> | tier: <code>tier1_symbol</code> | sim: <strong>92.3%</strong></span></div><table class="diff-table"><thead><tr><th>v1 RVA</th><th>codec_v1.dll</th><th>v2 RVA</th><th>codec_v2.dll</th></tr></thead><tbody><tr><td class="rva cell-eq">0x1040</td><td class="code cell-eq">push rbp</td><td class="rva cell-eq">0x1080</td><td class="code cell-eq">push rbp</td></tr><tr><td class="rva cell-eq">0x1041</td><td class="code cell-eq">mov rbp, rsp</td><td class="rva cell-eq">0x1081</td><td class="code cell-eq">mov rbp, rsp</td></tr><tr><td class="rva cell-eq">0x1044</td><td class="code cell-eq">imul ecx, edx</td><td class="rva cell-eq">0x1084</td><td class="code cell-eq">imul ecx, edx</td></tr><tr><td class="rva cell-empty"></td><td class="code cell-empty"></td><td class="rva cell-ins">0x1087</td><td class="code cell-ins">jo rel_branch</td></tr><tr><td class="rva cell-eq">0x1047</td><td class="code cell-eq">call import:HeapAlloc</td><td class="rva cell-eq">0x1089</td><td class="code cell-eq">call import:HeapAlloc</td></tr><tr><td class="rva cell-eq">0x104d</td><td class="code cell-eq">pop rbp</td><td class="rva cell-eq">0x108f</td><td class="code cell-eq">pop rbp</td></tr><tr><td class="rva cell-eq">0x104e</td><td class="code cell-eq">ret</td><td class="rva cell-eq">0x1090</td><td class="code cell-eq">ret</td></tr></tbody></table></section><section class="card diff-card"><div class="diff-hdr"><h3><code>format_banner</code></h3><span class="meta">v1: <code>0x1050</code> &rarr; v2: <code>0x10a0</code> | tier: <code>tier1_symbol</code> | sim: <strong>83.3%</strong></span></div><table class="diff-table"><thead><tr><th>v1 RVA</th><th>codec_v1.dll</th><th>v2 RVA</th><th>codec_v2.dll</th></tr></thead><tbody><tr><td class="rva cell-eq">0x1050</td><td class="code cell-eq">push rbp</td><td class="rva cell-eq">0x10a0</td><td class="code cell-eq">push rbp</td></tr><tr><td class="rva cell-eq">0x1051</td><td class="code cell-eq">mov rbp, rsp</td><td class="rva cell-eq">0x10a1</td><td class="code cell-eq">mov rbp, rsp</td></tr><tr><td class="rva cell-eq">0x1054</td><td class="code cell-eq">lea [rip+str:&#x27;Banner: %s&#x27;]</td><td class="rva cell-eq">0x10a4</td><td class="code cell-eq">lea [rip+str:&#x27;Banner: %s&#x27;]</td></tr><tr><td class="rva cell-del">0x105b</td><td class="code cell-del">call import:sprintf</td><td class="rva cell-empty"></td><td class="code cell-empty"></td></tr><tr><td class="rva cell-empty"></td><td class="code cell-empty"></td><td class="rva cell-ins">0x10ab</td><td class="code cell-ins">call import:snprintf</td></tr><tr><td class="rva cell-eq">0x1061</td><td class="code cell-eq">pop rbp</td><td class="rva cell-eq">0x10b1</td><td class="code cell-eq">pop rbp</td></tr><tr><td class="rva cell-eq">0x1062</td><td class="code cell-eq">ret</td><td class="rva cell-eq">0x10b2</td><td class="code cell-eq">ret</td></tr></tbody></table></section>
+
+  <div class="grid">
+    <section class="card">
+      <h3>Added Functions (1)</h3>
+      <ul><li><code>validate_header</code> @ <code>0x1020</code> (16B)</li></ul>
+    </section>
+    <section class="card">
+      <h3>Removed Functions (0)</h3>
+      <ul><li class="muted">None</li></ul>
+    </section>
+  </div>
+</div>
+</body>
+</html>
