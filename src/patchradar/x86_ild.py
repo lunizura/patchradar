@@ -120,9 +120,7 @@ _0F_IMM8 = frozenset({0x70, 0x71, 0x72, 0x73, 0xA4, 0xAC, 0xBA, 0xC2, 0xC4, 0xC5
 _BYTE_KEYS: tuple[str, ...] = tuple(f"{i:02x}" for i in range(256))
 _0F_KEYS: tuple[str, ...] = tuple(f"0f:{i:02x}" for i in range(256))
 _ALU_MODRM_OPS = frozenset(
-    op
-    for row in range(8)
-    for op in (row * 8, row * 8 + 1, row * 8 + 2, row * 8 + 3)
+    op for row in range(8) for op in (row * 8, row * 8 + 1, row * 8 + 2, row * 8 + 3)
 )
 _ALU_IMM8_OPS = frozenset({0x04, 0x0C, 0x14, 0x1C, 0x24, 0x2C, 0x34, 0x3C})
 _ALU_IMM32_OPS = frozenset({0x05, 0x0D, 0x15, 0x1D, 0x25, 0x2D, 0x35, 0x3D})

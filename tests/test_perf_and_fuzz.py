@@ -88,7 +88,9 @@ def test_matcher_scales_to_thousands_of_stripped_functions() -> None:
             sigs[20] = "cmp ecx, imm:0x100"
             sigs[21] = "jae rel_branch"
         return _func(
-            f"sub_{i:x}", sigs, rva=i * 0x1000,
+            f"sub_{i:x}",
+            sigs,
+            rva=i * 0x1000,
             norm_hash=f"{i:064x}" if not mutate else f"{i + 999999:064x}",
         )
 
@@ -98,8 +100,9 @@ def test_matcher_scales_to_thousands_of_stripped_functions() -> None:
         [make(i, False) for i in range(n)], [make(i, True) for i in range(n)]
     )
     assert len(modified) == n and not added and not removed
-    assert all(m.fn_v1 is not None and m.fn_v2 is not None and m.fn_v1.rva == m.fn_v2.rva
-               for m in modified)
+    assert all(
+        m.fn_v1 is not None and m.fn_v2 is not None and m.fn_v1.rva == m.fn_v2.rva for m in modified
+    )
     assert time.monotonic() - start < 30.0
 
 
@@ -137,10 +140,17 @@ def test_overlapping_sections_keep_first_match() -> None:
     raw[0x1080] = 0xAA
     raw[0x2000] = 0xBB
     binary = LoadedBinary(
-        name="x.dll", format="pe64", image_base=0x140000000, entry_rva=0x1000,
-        raw_bytes=bytes(raw), sections=sections,
+        name="x.dll",
+        format="pe64",
+        image_base=0x140000000,
+        entry_rva=0x1000,
+        raw_bytes=bytes(raw),
+        sections=sections,
         mitigations=MitigationProfile(True, True, True, True),
-        exports_by_rva={}, iat_imports={}, plt_imports={}, func_bounds=[],
+        exports_by_rva={},
+        iat_imports={},
+        plt_imports={},
+        func_bounds=[],
         symbols_by_rva={},
     )
     found = binary.find_section_by_rva(0x1080)
@@ -156,11 +166,17 @@ def test_render_diff_line_cap() -> None:
     from patchradar.models import PatchDiffReport
 
     report = PatchDiffReport(
-        format="pe64", v1_name="a.dll", v2_name="b.dll",
+        format="pe64",
+        v1_name="a.dll",
+        v2_name="b.dll",
         mitigations_v1=MitigationProfile(True, True, True, True),
         mitigations_v2=MitigationProfile(True, True, True, True),
-        unchanged_count=0, modified=modified, added=[], removed=[],
-        findings=[], risk_score=0.0,
+        unchanged_count=0,
+        modified=modified,
+        added=[],
+        removed=[],
+        findings=[],
+        risk_score=0.0,
     )
     for rendered in (
         render_text_diff(report),

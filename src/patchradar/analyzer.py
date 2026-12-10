@@ -18,8 +18,28 @@ _SINGLE_OPERAND_KEYS = frozenset(
 )
 _RM_FIRST_KEYS = frozenset(
     {
-        "00", "01", "08", "09", "10", "11", "18", "19", "20", "21", "28", "29",
-        "30", "31", "38", "39", "84", "85", "86", "87", "88", "89",
+        "00",
+        "01",
+        "08",
+        "09",
+        "10",
+        "11",
+        "18",
+        "19",
+        "20",
+        "21",
+        "28",
+        "29",
+        "30",
+        "31",
+        "38",
+        "39",
+        "84",
+        "85",
+        "86",
+        "87",
+        "88",
+        "89",
     }
 )
 _REG_IN_OPCODE_KEYS = frozenset(
@@ -367,9 +387,7 @@ def analyze_binary(binary: LoadedBinary) -> list[FunctionIR]:
         index = _IntervalIndex(bounds)
 
         known_starts = sorted(
-            {b[0] for b in bounds}
-            | set(binary.exports_by_rva)
-            | set(binary.symbols_by_rva)
+            {b[0] for b in bounds} | set(binary.exports_by_rva) | set(binary.symbols_by_rva)
         )
 
         for exp_rva, exp_name in sorted(binary.exports_by_rva.items()):

@@ -30,9 +30,7 @@ def _is_synthetic_name(name: str) -> bool:
     return name.startswith("sub_")
 
 
-def _large_opcodes(
-    sigs1: list[str], sigs2: list[str]
-) -> list[tuple[str, int, int, int, int]]:
+def _large_opcodes(sigs1: list[str], sigs2: list[str]) -> list[tuple[str, int, int, int, int]]:
     """Approximate diff opcodes for very large functions in near-linear time.
 
     Trims the common prefix/suffix (patch changes are usually localized),
@@ -70,9 +68,7 @@ def _large_opcodes(
                 j1 = start + bj1 * block
                 j2 = min(start + bj2 * block, end2)
                 if tag == "replace" and (i2 - i1) * (j2 - j1) <= _LARGE_DIFF_PRODUCT:
-                    inner = SequenceMatcher(
-                        None, sigs1[i1:i2], sigs2[j1:j2], autojunk=False
-                    )
+                    inner = SequenceMatcher(None, sigs1[i1:i2], sigs2[j1:j2], autojunk=False)
                     for itag, ii1, ii2, jj1, jj2 in inner.get_opcodes():
                         opcodes.append((itag, ii1 + i1, ii2 + i1, jj1 + j1, jj2 + j1))
                 elif tag == "replace":
@@ -88,9 +84,7 @@ def _large_opcodes(
     return opcodes
 
 
-def _seq_opcodes(
-    sigs1: list[str], sigs2: list[str]
-) -> list[tuple[str, int, int, int, int]]:
+def _seq_opcodes(sigs1: list[str], sigs2: list[str]) -> list[tuple[str, int, int, int, int]]:
     if len(sigs1) * len(sigs2) > _LARGE_DIFF_PRODUCT:
         return _large_opcodes(sigs1, sigs2)
     return SequenceMatcher(None, sigs1, sigs2, autojunk=False).get_opcodes()
@@ -108,9 +102,7 @@ def _ratio_from_opcodes(
 
 def _seq_ratio(sigs1: list[str], sigs2: list[str]) -> float:
     if len(sigs1) * len(sigs2) > _LARGE_DIFF_PRODUCT:
-        return _ratio_from_opcodes(
-            _large_opcodes(sigs1, sigs2), len(sigs1), len(sigs2)
-        )
+        return _ratio_from_opcodes(_large_opcodes(sigs1, sigs2), len(sigs1), len(sigs2))
     return SequenceMatcher(None, sigs1, sigs2, autojunk=False).ratio()
 
 
@@ -384,9 +376,7 @@ def match_functions(
     tier4_candidates: list[tuple[float, int, int]] = []
 
     def _consider(i: int, j: int) -> None:
-        bound = _ratio_upper_bound(
-            len(sigs_v1[i]), counters_v1[i], len(sigs_v2[j]), counters_v2[j]
-        )
+        bound = _ratio_upper_bound(len(sigs_v1[i]), counters_v1[i], len(sigs_v2[j]), counters_v2[j])
         if bound >= _SIMILARITY_THRESHOLD:
             tier4_candidates.append((bound, i, j))
 

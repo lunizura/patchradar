@@ -13,7 +13,12 @@ from patchradar.binary_loader import (
 )
 from patchradar.cli import main as cli_main
 from patchradar.errors import BinaryFormatError
-from patchradar.exporters import render_markdown_summary, render_sarif, render_text_diff, render_textconv
+from patchradar.exporters import (
+    render_markdown_summary,
+    render_sarif,
+    render_text_diff,
+    render_textconv,
+)
 from patchradar.matcher import diff_binaries
 from patchradar.models import (
     FindingKind,

@@ -57,17 +57,14 @@ class LoadedBinary:
     _section_index: tuple[list[int], list[SectionInfo]] | None = field(
         default=None, repr=False, compare=False
     )
-    _cstring_cache: dict[int, str | None] = field(
-        default_factory=dict, repr=False, compare=False
-    )
+    _cstring_cache: dict[int, str | None] = field(default_factory=dict, repr=False, compare=False)
 
     def _lookup_index(self) -> tuple[list[int], list[SectionInfo]]:
         if self._section_index is None:
             usable = [sec for sec in self.sections if max(sec.vsize, sec.raw_size) > 0]
             ordered = sorted(usable, key=lambda sec: sec.rva)
             non_overlapping = all(
-                ordered[i].rva + max(ordered[i].vsize, ordered[i].raw_size)
-                <= ordered[i + 1].rva
+                ordered[i].rva + max(ordered[i].vsize, ordered[i].raw_size) <= ordered[i + 1].rva
                 for i in range(len(ordered) - 1)
             )
             if non_overlapping and ordered:

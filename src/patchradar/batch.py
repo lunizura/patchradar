@@ -164,9 +164,7 @@ def diff_directories(v1_dir: str | Path, v2_dir: str | Path) -> BatchReport:
                     )
                 )
             else:
-                entries.append(
-                    BatchEntry(rel_path=display_rel, status="diffed", report=report)
-                )
+                entries.append(BatchEntry(rel_path=display_rel, status="diffed", report=report))
     return BatchReport(
         v1_dir=sanitize_display_text(root1),
         v2_dir=sanitize_display_text(root2),
@@ -177,9 +175,7 @@ def diff_directories(v1_dir: str | Path, v2_dir: str | Path) -> BatchReport:
 def _sorted_entries(report: BatchReport) -> list[BatchEntry]:
     """Diffed files by descending risk, then added/removed/error by path."""
     diffed = [e for e in report.entries if e.status == "diffed"]
-    diffed.sort(
-        key=lambda e: (-(e.report.risk_score if e.report else 0.0), e.rel_path)
-    )
+    diffed.sort(key=lambda e: (-(e.report.risk_score if e.report else 0.0), e.rel_path))
     rest = [e for e in report.entries if e.status != "diffed"]
     rest.sort(key=lambda e: (e.status, e.rel_path))
     return diffed + rest
@@ -200,10 +196,7 @@ def render_batch_text(report: BatchReport, color: bool = False) -> str:
             f"{summary['files_removed']} removed, {summary['files_error']} errors | "
             f"Max Risk Score: {report.max_risk_score:.1f}/100.0"
         ),
-        (
-            "Findings: "
-            + ", ".join(f"{counts[s.value]} {s.value}" for s in Severity)
-        ),
+        ("Findings: " + ", ".join(f"{counts[s.value]} {s.value}" for s in Severity)),
         "",
     ]
     for entry in _sorted_entries(report):
@@ -216,9 +209,7 @@ def render_batch_text(report: BatchReport, color: bool = False) -> str:
             )
             for finding in rep.findings:
                 sev_color = (
-                    red
-                    if finding.severity in (Severity.CRITICAL, Severity.HIGH)
-                    else yellow
+                    red if finding.severity in (Severity.CRITICAL, Severity.HIGH) else yellow
                 )
                 lines.append(
                     f"  {sev_color}[{finding.severity.value.upper()}]{reset} "
@@ -295,5 +286,7 @@ def render_batch_markdown(report: BatchReport) -> str:
     if errors:
         lines.extend(["", "### Errors", ""])
         for entry in errors:
-            lines.append(f"- `{_escape_md_code_cell(entry.rel_path)}`: {_escape_md_cell(entry.error or '')}")
+            lines.append(
+                f"- `{_escape_md_code_cell(entry.rel_path)}`: {_escape_md_cell(entry.error or '')}"
+            )
     return "\n".join(lines).rstrip() + "\n"

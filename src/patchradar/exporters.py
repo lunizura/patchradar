@@ -82,9 +82,7 @@ def render_textconv(binary: LoadedBinary) -> str:
     for fn in sorted(funcs, key=_sort_key):
         label = _canonical_func_label(fn)
         exp_tag = " [export]" if fn.is_exported else ""
-        lines.append(
-            f"func {sanitize_display_text(label)}{exp_tag} (hash:{fn.norm_hash[:12]}):"
-        )
+        lines.append(f"func {sanitize_display_text(label)}{exp_tag} (hash:{fn.norm_hash[:12]}):")
         for insn in fn.insns:
             lines.append(f"  {sanitize_display_text(insn.norm_sig)}")
         lines.append("")
