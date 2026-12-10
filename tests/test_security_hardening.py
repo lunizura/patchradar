@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import struct
 
 import pytest
@@ -229,6 +230,7 @@ def test_loader_rejects_huge_export_count() -> None:
         load_binary_bytes(bytes(data), name="exports.dll")
 
 
+@pytest.mark.skipif(os.name == "nt", reason="ESC filenames cannot exist on Windows")
 def test_load_binary_bounded_read_and_magic(tmp_path) -> None:
     bad = tmp_path / "bad.dll"
     bad.write_bytes(b"NOPE" + b"\x00" * 100)
@@ -242,6 +244,7 @@ def test_load_binary_bounded_read_and_magic(tmp_path) -> None:
     assert ESC not in binary.name
 
 
+@pytest.mark.skipif(os.name == "nt", reason="ESC filenames cannot exist on Windows")
 def test_cli_error_output_sanitized(tmp_path, capsys) -> None:
     bad = tmp_path / f"bad{ESC}[2J.dll"
     bad.write_bytes(b"BAD_BYTES_HERE!!")

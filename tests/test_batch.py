@@ -116,6 +116,7 @@ def test_batch_does_not_follow_symlinks(tmp_path: Path) -> None:
     assert report.entries == []
 
 
+@pytest.mark.skipif(os.name == "nt", reason="ESC/pipe filenames cannot exist on Windows")
 def test_batch_sanitizes_hostile_file_names(tmp_path: Path) -> None:
     pairs = make_demo_patch_pairs()
     v1 = tmp_path / "v1"
