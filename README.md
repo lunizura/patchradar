@@ -93,6 +93,13 @@ patchradar verify
 
 ---
 
+## Running tests
+
+```bash
+pip install -e ".[dev]"
+pytest
+```
+
 ## License
 
 MIT License — see [LICENSE](LICENSE).

@@ -10,3 +10,7 @@ build/
 *.elf
 !examples/samples/*.dll
 !examples/samples/*.elf
+
+# Environment
+.env
+*.env
